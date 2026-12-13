@@ -209,7 +209,7 @@ def convert(pts, track, fps, robot):
                 fit_chain(robot, q, names, res, seeds, alt)
                 if limb == "arm" and f > 0 and np.linalg.norm(robot.point(f"{s}_hand") - h[f]) > HAND_RETRY:
                     # 이전 프레임 답에서 출발해 엉뚱한 자세(팔이 머리 위로 넘어가 몸 뒤로 감)에 갇힌 경우 -> 출발점 8개로 다시 풂
-                    fit_chain(robot, q, names, res, ARM_SEEDS)
+                    fit_chain(robot, q, names, res, alt=ARM_SEEDS)
             flatten_foot(robot, q, s, Rot)
 
         # 머리는 축이 단순해서 바로 계산 (K1 head_pitch는 +가 아래)
