@@ -15,6 +15,7 @@ setup.cfg
 # 작업용
 backup_orig/
 NEXT_TASKS.md
+record.py
 
 # 데이터, 결과물
 *.csv

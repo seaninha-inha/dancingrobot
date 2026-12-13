@@ -38,10 +38,11 @@ JUMP_WINDOW = 2.0     # 바닥 높이를 다시 잡는 구간 길이 (초). 점�
 MAX_AIR = 0.6         # 이보다 오래(초) 뜬 "점프"는 원근 착시로 보고 뺀다 (사람은 이렇게 오래 못 뜸)
 
 W_HAND = 1.0          # 팔 최적화에서 손 위치 오차의 비중 (방향 오차 대비)
+HAND_RETRY = 0.08     # 팔 최적화 뒤 손 위치 오차가 이보다 크면(m) 다른 출발점에서 다시 풂
 ELBOW_SWITCH = 0.5    # 팔꿈치 출발값으로 푼 답은 오차가 이 비율 이하로 줄 때만 채택
 
 SPIKE = np.radians(45)        # 팔 관절이 한 프레임에 이보다 크게 바뀌면 "튐"
-SPIKE_SPEED = np.radians(20)  # 튐을 나눠서 넘어갈 때 프레임당 최대 변화
+SPIKE_SPEED = np.radians(40)  # 튐을 나눠서 넘어갈 때 프레임당 최대 변화
 SPIKE_REG = 3.0               # 튐 구간을 다시 풀 때 직선 경로에서 멀어지는 벌점 세기
 SPIKE_TRIES = 3               # 같은 튐을 다시 푸는 최대 횟수 (풀 때마다 구간을 두 배로 넓힘)
 ARM_SIGMA = 1.0               # 팔 관절각 떨림 줄이기 세기 (프레임, 0이면 끔). 클수록 덜 떨리지만 사람 자세와 멀어짐
@@ -203,8 +204,12 @@ def convert(pts, track, fps, robot):
                     x = np.array([q[k] for k in names])
                     x[3] = elbow[s][f]
                     alt, h = [x], hand[s]
-                fit_chain(robot, q, names,
-                          lambda: limb_residual(robot, s, points, targets[s, limb], f, h), seeds, alt)
+                
+                res = lambda: limb_residual(robot, s, points, targets[s, limb], f, h)
+                fit_chain(robot, q, names, res, seeds, alt)
+                if limb == "arm" and f > 0 and np.linalg.norm(robot.point(f"{s}_hand") - h[f]) > HAND_RETRY:
+                    # 이전 프레임 답에서 출발해 엉뚱한 자세(팔이 머리 위로 넘어가 몸 뒤로 감)에 갇힌 경우 -> 출발점 8개로 다시 풂
+                    fit_chain(robot, q, names, res, ARM_SEEDS)
             flatten_foot(robot, q, s, Rot)
 
         # 머리는 축이 단순해서 바로 계산 (K1 head_pitch는 +가 아래)
