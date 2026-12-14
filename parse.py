@@ -31,7 +31,8 @@ def load_landmarks(path, sigma):
     잘 보이는 정도(visibility)에 따라 약한 스무딩(sigma)과 강한 스무딩(SIGMA_HIDDEN)을 섞는다.
     """
     with open(path, encoding="utf-8-sig") as f:          # utf-8-sig : 파일 앞의 BOM 제거
-        rows = list(csv.DictReader(f))
+        rows = [r for r in csv.DictReader(f) if r.get("world_x", "") != ""]   # 사람을 한 번도 못 잡은 앞쪽 프레임은 좌표가 비어 있음
+    has_depth = all(r.get("hip_center_depth", "") != "" for r in rows)       # 깊이 없는 CSV (웹캠, total_pipeline.py 최종본)도 받음
 
     frames = sorted({int(r["frame"]) for r in rows})
     idx = {fr: i for i, fr in enumerate(frames)}
@@ -40,7 +41,8 @@ def load_landmarks(path, sigma):
     pts = {n: np.full((F, 3), np.nan) for n in names}    # world 좌표 (m)
     img = {n: np.full((F, 2), np.nan) for n in names}    # 화면 좌표 (0~1)
     vis = {n: np.zeros(F) for n in names}                # visibility (0~1)
-    times, depth = np.zeros(F), np.zeros(F)              # 시간 (초), 골반까지 깊이 (m)
+    times = np.zeros(F)                                  # 시간 (초)
+    depth = np.zeros(F) if has_depth else None           # 골반까지 깊이 (m), 없으면 None
 
     for r in rows:
         i, n = idx[int(r["frame"])], r["joint"]
@@ -48,7 +50,8 @@ def load_landmarks(path, sigma):
         pts[n][i] = [float(r["world_x"]), float(r["world_y"]), float(r["world_z"])]
         img[n][i] = [float(r["x_norm"]), float(r["y_norm"])]
         vis[n][i] = float(r["visibility"])
-        depth[i] = float(r["hip_center_depth"])
+        if has_depth:
+            depth[i] = float(r["hip_center_depth"])
 
     if sigma > 0:
         for n in names:
@@ -66,6 +69,7 @@ def camera_track(pts, img, vis, depth):
     """사람 몸 전체가 카메라 앞에서 움직인 거리 (m).
 
     world 좌표는 항상 골반 가운데가 원점이라 몸 전체의 이동이 없다. 그래서 화면 좌표(0~1)와 깊이로 구한다.
+    깊이가 없으면(depth=None) 화면 배율을 영상 전체 중앙값 하나로 두고 앞뒤 이동(z)은 0으로 둔다.
     화면 1칸이 몇 m인지(a, c)는 같은 프레임의 world 좌표와 직선 맞춤으로 구하고,
     원근 때문에 a는 깊이에 비례한다고 보고 "a / 깊이"의 중앙값 하나만 쓴다. c / a = 영상 세로/가로 비율.
 
@@ -74,7 +78,7 @@ def camera_track(pts, img, vis, depth):
       foot_y : (F,)   가장 낮은 발의 y (점프 판단용, 클수록 아래)
     """
     names = list(pts)
-    F = len(depth)
+    F = len(img[names[0]])
     a, c = np.zeros(F), np.zeros(F)
     for f in range(F):
         ok = [n for n in names if vis[n][f] >= VIS_OK] or names   # 배율은 잘 보이는 점으로만 구함
@@ -82,8 +86,13 @@ def camera_track(pts, img, vis, depth):
         c[f] = np.polyfit([img[n][f, 1] for n in ok], [pts[n][f, 1] for n in ok], 1)[0]
     aspect = np.median(c / a)
 
-    z = gaussian_filter1d(depth, SIGMA_DEPTH, mode="nearest")    # 깊이 추정값은 많이 흔들려서 강하게 스무딩
-    a = np.median(a / z) * z
+    if depth is None:
+        z = np.zeros(F)
+        a = np.full(F, np.median(a))
+        print("[이동] 깊이 컬럼 없음 -> 앞뒤 이동 없이 좌우 이동과 높이만 씀")
+    else:
+        z = gaussian_filter1d(depth, SIGMA_DEPTH, mode="nearest")    # 깊이 추정값은 많이 흔들려서 강하게 스무딩
+        a = np.median(a / z) * z
     c_fixed = np.median(a * aspect)
 
     # 세로(y)는 깊이를 곱하지 않은 고정 배율을 쓴다. 깊이를 곱하면 깊이 노이즈가 그대로 발 높이 떨림이 되어
